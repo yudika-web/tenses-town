@@ -688,8 +688,14 @@ async function ttDrain(key) {
   profile.state.name=profile.displayName;
   if(ttActive===key) state.name=profile.displayName;
   ttWrite(profile);
-  const label=document.getElementById('tt-player-name');
-  if(ttActive===key&&label)label.textContent=profile.displayName;
+  if(ttActive===key){
+   const label=document.getElementById('tt-player-name');
+   const profileLabel=document.getElementById('tt-profile-display');
+   const id=document.getElementById('tt-student-id');
+   if(label)label.textContent=profile.displayName;
+   if(profileLabel)profileLabel.textContent=profile.displayName;
+   if(id)id.textContent=profile.studentId;
+  }
  }
  while(navigator.onLine) {
   profile=ttRead(key);
@@ -815,7 +821,7 @@ const ttField=(name,label,limit,other='')=>'<label>'+label+'<input name="'+name+
 function ttWelcomeView() {
  const panel=ttWelcome==='code'
   ? '<h2>Simpan kode kembali</h2><p>Gunakan kode ini untuk masuk lagi di browser ini setelah keluar.</p><p><output id="tt-return-code">'+escapeHTML(ttReturnCode)+'</output></p><button class="btn soft" data-action="tt-copy">Salin kode</button> <button class="btn teal" data-action="tt-enter">Saya sudah menyimpan kode</button>'
-  : '<h2>Selamat datang di Tense Town!</h2><p>'+(TT_CONFIG.pilot?'Versi uji. Gunakan nama dan sekolah fiktif.':'Progres belajar tersimpan pada profilmu. Gunakan kode kembali saat bergantian perangkat.')+'</p>'
+  : '<h2>Selamat datang di Tense Town!</h2><p>'+(TT_CONFIG.pilot?'Versi uji. Gunakan nama dan sekolah fiktif.':'Progres belajar tersimpan pada profilmu. Gunakan kode kembali saat berbagi perangkat.')+'</p>'
   + '<div class="tt-registration"><form id="tt-register"><h3>Daftar siswa</h3>'
   + ttField('fullName','Nama lengkap',100,'required minlength="2" autocomplete="off"')
   + ttField('schoolName','Asal sekolah',120,'required minlength="2" autocomplete="off"')
@@ -829,7 +835,7 @@ function ttWelcomeView() {
 }
 function ttProfileView() {
  const p=ttRead(ttActive);
- return '<section class="tt-card"><h2>Profil siswa</h2><p><b>Nama tampilan:</b> '+escapeHTML(p.displayName)+'</p><p><b>Student ID:</b> '+escapeHTML(p.studentId||'Menunggu registrasi online')+'</p>'
+ return '<section class="tt-card"><h2>Profil siswa</h2><p><b>Nama tampilan:</b> <span id="tt-profile-display">'+escapeHTML(p.displayName)+'</span></p><p><b>Student ID:</b> <span id="tt-student-id">'+escapeHTML(p.studentId||'Menunggu registrasi online')+'</span></p>'
  + '<p>Progres permainan kembali melalui kode yang disimpan saat daftar di browser ini. Gunakan Ganti Siswa sebelum orang lain memakai perangkat ini.</p>'
  + '<label class="tt-consent"><input id="tt-consent" type="checkbox" '+(p.consent?'checked':'')+'> Tampilkan aktivitas dan persentase Study dengan nama samaran.</label>'
  + '<p role="status" id="tt-sync">'+escapeHTML(ttSyncStatus())+'</p><button class="btn soft" data-action="tt-retry">Coba sinkronkan</button>'
