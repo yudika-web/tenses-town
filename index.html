@@ -223,6 +223,33 @@ body.arena-open{background:#102f3a}.arena-open .shell{max-width:none;padding:0;m
 @media(pointer:coarse){#fish-pad{grid-template-rows:repeat(2,44px);grid-template-columns:repeat(3,44px)}}
 @media(max-height:480px) and (orientation:landscape){.fish-wrap{min-height:290px}.fish-wrap .fish-field{min-height:135px}.fish-instructions{min-height:48px;padding:4px 12px}#fish-pad{display:flex}#fish-pad button{width:44px;height:38px}.swim-guide small{margin-top:0;font-size:10px}}
 @media(prefers-reduced-motion:reduce){.swimmer.grew>.fish-art{animation:none}.swimmer.grew:after{display:none}}
+.tt-welcome,.tt-card{background:#fff;border:1px solid #e5ddf2;border-radius:22px;padding:clamp(16px,3vw,30px);box-shadow:0 8px 24px #38256e13;margin-top:18px}
+.tt-welcome{max-width:930px;margin:32px auto;display:grid;grid-template-columns:auto 1fr;gap:clamp(14px,3vw,30px)}
+.tt-welcome>img{width:clamp(56px,13vw,132px);border-radius:18px}
+.tt-welcome h2,.tt-card h2{margin:0 0 4px;color:#342850}
+.tt-welcome p,.tt-card p{color:#594e6e;margin:8px 0 16px}
+.tt-registration{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,.85fr);gap:24px}
+.tt-registration form,.tt-card form{display:grid;gap:10px;align-content:start}
+.tt-card form[hidden]{display:none}
+.tt-registration h3{margin:10px 0 0;color:#483567}
+.tt-welcome label,.tt-card label{display:grid;gap:5px;font-size:14px;font-weight:700;color:#483567}
+.tt-welcome input:not([type=checkbox]),.tt-card input:not([type=checkbox]){box-sizing:border-box;width:100%;padding:9px 10px;border:1px solid #aa9bbd;border-radius:9px;color:#312346;background:#fff;font:inherit}
+.tt-welcome .tt-consent,.tt-card .tt-consent{display:flex;gap:8px;align-items:flex-start;font-weight:600}
+#tt-return-code{display:inline-block;font:700 1em/1.5 monospace;background:#f2eaff;color:#3d2965;padding:8px;border-radius:7px;overflow-wrap:anywhere}
+#tt-welcome-status{color:#7f2952;min-height:1.25em}
+.tt-profile-button,.tt-switch-button{white-space:normal;text-align:center}
+.tt-sync-chip{color:#493964;font-size:12px;font-weight:750;padding:6px 10px;background:#f1eafd;border-radius:20px}
+.tt-feed{padding:0;margin:0;list-style:none}
+.tt-feed li{display:flex;justify-content:space-between;align-items:center;gap:14px;border-top:1px solid #e7e0f4;padding:11px 2px;color:#493962}
+.tt-feed li strong,.tt-feed li div span{display:block}.tt-feed li span{font-size:.85rem}.tt-feed li>span{text-align:right}
+@media(max-width:620px){.tt-welcome{grid-template-columns:1fr;margin:16px auto}.tt-registration{grid-template-columns:1fr;gap:10px}.tt-welcome>img{width:66px}.tt-switch-button,.tt-profile-button{font-size:11px}.tt-sync-chip{width:100%;text-align:center}}
+
+.tt-profile-button{display:inline-flex;align-items:center;gap:6px}.tt-profile-mascot{width:23px;height:23px;border-radius:7px;object-fit:cover}
+.tt-class-option{border-top:1px solid #e7e0f4;margin-top:16px;padding:14px 0}
+.tt-class-option summary{cursor:pointer;color:#483567;font-weight:800}
+.tt-class-option form{display:grid;gap:9px;max-width:480px;margin-top:14px}
+.tt-class-option form .btn{justify-self:start}
+.tt-classic-link a{color:#493785;font-size:14px}
 </style>
 </head>
 <body>
@@ -467,22 +494,537 @@ const extraPractice = {
 tenses.forEach(t=>Object.assign(t,extraPractice[t.id]));
 
 const DEFAULT_STATE = {name:"Sahabat",xp:0,coins:0,completed:[],badges:[],milestones:[],purchases:[],answers:{},feedback:{},translations:0,soundOn:true,arcadeCleared:[],arcadePending:null,arcadeRun:null,arcadeLastResult:null};
-function loadState(){
- try{
-  const raw=localStorage.getItem("tenseTownProgressV1");
-  if(!raw) return JSON.parse(JSON.stringify(DEFAULT_STATE));
-  const saved=JSON.parse(raw),merged={...JSON.parse(JSON.stringify(DEFAULT_STATE)),...saved};
-  merged.arcadeCleared=Array.isArray(merged.arcadeCleared)?merged.arcadeCleared:[];
-  // Progress versi lama tetap disimpan, tetapi modul baru tuntas setelah 5 latihan.
-  merged.completed=(merged.completed||[]).filter(id=>["mcq","mcq2","fill","fill2","translate"].every(k=>merged.answers?.[id]?.[k]));
-  return merged;
- }catch(e){return {...DEFAULT_STATE,completed:[],badges:[],milestones:[],purchases:[],answers:{},feedback:{}}}
+// Tense Town student progress v1. Configure only the public Apps Script deployment URL.
+const TT_CONFIG = {
+ endpoint: 'https://script.google.com/macros/s/AKfycbzW8hnxb8kKSlMvKwn5P-CEH3FYRQeG-ezCx-r2BM3_3curPjP-y_-Tq16DDqEblSWESg/exec', // Example: https://script.google.com/macros/s/DEPLOYMENT_ID/exec
+ pilot: true,
+ version: '1.1.0'
+};
+const TT_PREFIX = 'tenseTownProgressV1:';
+const TT_TOKEN = /^[a-f0-9]{32}$/;
+const ttSyncing = new Set();
+const ttRetry = new Map();
+const ttVolatile = new Map();
+let ttStorageWarning = false;
+let ttActive = null;
+let ttUnlock = null;
+let ttSession = null;
+let ttSaveTimer = 0;
+let ttLastInput = performance.now();
+let ttWelcome = 'start';
+let ttNotice = '';
+let ttReturnCode = '';
+let ttFeed = null;
+let ttFeedTime = 0;
+let ttFeedBusy = false;
+let ttFeedFailed = false;
+let ttBridge = null;
+let ttTransport = 'fetch';
+const ttId = () => Array.from(crypto.getRandomValues(new Uint8Array(16)), b=>b.toString(16).padStart(2,'0')).join('');
+const ttDate = () => new Date().toISOString();
+
+function ttRead(id) {
+ if (!id) return null;
+ if (ttVolatile.has(id)) return ttVolatile.get(id);
+ try { return JSON.parse(localStorage.getItem(TT_PREFIX + id)); } catch (_) { return null; }
 }
-let state=loadState();
+function ttWrite(profile) {
+ try {
+  localStorage.setItem(TT_PREFIX + profile.key,JSON.stringify(profile));
+  ttVolatile.delete(profile.key);
+ } catch (_) {
+  ttVolatile.set(profile.key,profile);
+  ttStorageWarning = true;
+ }
+ ttRefreshStatus();
+}
+function ttKeys() {
+ const found = new Set(ttVolatile.keys());
+ try {
+  for (let i=0;i<localStorage.length;i++) {
+   const key=localStorage.key(i);
+   if(key?.startsWith(TT_PREFIX) && TT_TOKEN.test(key.slice(TT_PREFIX.length))) found.add(key.slice(TT_PREFIX.length));
+  }
+ } catch (_) {}
+ return found;
+}
+async function ttHash(code) {
+ const bytes=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(code));
+ return Array.from(new Uint8Array(bytes),b=>b.toString(16).padStart(2,'0')).join('');
+}
+function ttNewState() { return JSON.parse(JSON.stringify(DEFAULT_STATE)); }
+function ttSave(events=[]) {
+ const profile=ttRead(ttActive);
+ if (!profile) return;
+ profile.state=JSON.parse(JSON.stringify(state));
+ if (TT_CONFIG.endpoint) profile.queue.push(...events);
+ ttWrite(profile);
+ if(events.length && (profile.studentId || profile.pending)) ttSchedule();
+}
+function ttEvent(type,data={}) {
+ return {id:ttId(),session:ttSession.id,at:ttDate(),type,...data};
+}
+function ttLesson(task,correct,xp=0) {
+ if(!ttSession)return [];
+ const item=state.lessonDecks?.[activeTenseId]?.assigned?.[task] || activeTenseId+'-'+task;
+ return [ttEvent('lesson_attempt',{module:activeTenseId,item,correct,xp,metadata:{task}})];
+}
+function ttGameEvent(run,type,extras,fields={}) {
+ if(!ttSession||!run||!games[run.mode]||!run.questions?.length)return [];
+ run.trackingId ||= ttId();
+ return [ttEvent(type,{module:run.id,game:run.mode,...fields,metadata:{runId:run.trackingId,mixed:!!run.mixed,...extras}})];
+}
+function ttGameAttempt(run,option,correct) {
+ const xp=correct&&!practiceRun&&['plane','bubble'].includes(run.mode)?5:0;
+ const q=run.questions[run.round];
+ return ttGameEvent(run,'game_attempt',{round:run.round,option},{item:q.id,correct,xp});
+}
+function ttGameResult(run,status) {
+ if(!run || (status==='left' && !(run.score || run.wrongShots || run.round)))return [];
+ const xp=status==='completed'&&!practiceRun&&!state.arcadeCleared.includes(run.id)?20:0;
+ return ttGameEvent(run,'game_result',{status,correct:run.score,incorrect:run.wrongShots},{xp});
+}
+function ttSampleTime() {
+ if(!ttSession)return;
+ const now=performance.now();
+ if(ttSession.visible) ttSession.millis+=Math.max(0,Math.min(now,ttLastInput+60000)-ttSession.sampled);
+ ttSession.sampled=now;
+ ttSession.visible=!document.hidden;
+}
+function ttCheckpoint(ended=false) {
+ if(!ttSession)return;
+ ttSampleTime();
+ const seconds=Math.min(86400,Math.floor(ttSession.millis/1000));
+ if(ended||seconds>ttSession.lastSent) {
+  ttSession.lastSent=seconds;
+  ttSave([ttEvent('session',{metadata:{seconds,ended,started:ttSession.started}})]);
+ }
+}
+function ttSchedule(delay=2800) {
+ if(!TT_CONFIG.endpoint||ttSaveTimer)return;
+ ttSaveTimer=setTimeout(()=>{ttSaveTimer=0;ttFlushAll();},delay);
+}
+function ttHttp(body) {
+ const controller=new AbortController();
+ const timer=setTimeout(()=>controller.abort(),10000);
+ return fetch(TT_CONFIG.endpoint,{method:'POST',body,headers:{'Content-Type':'text/plain;charset=UTF-8'},
+  redirect:'follow',credentials:'omit',cache:'no-store',signal:controller.signal}).then(r=>{
+  if(!r.ok)throw Error('HTTP');
+  return r.json();
+ }).finally(()=>clearTimeout(timer));
+}
+function ttFrameMember(source,frame) {
+ try {
+  for(let n=0;source&&n<4;n++) {
+   if(source===frame.contentWindow)return true;
+   if(source===window||source.parent===source)return false;
+   source=source.parent;
+  }
+ } catch (_) {}
+ return false;
+}
+function ttBridgeOpen() {
+ if(ttBridge)return ttBridge.ready;
+ const frame=document.createElement('iframe');
+ frame.hidden=true;
+ frame.title='Sinkronisasi Tense Town';
+ frame.referrerPolicy='no-referrer';
+ const nonce=ttId();
+ const url=new URL(TT_CONFIG.endpoint);
+ url.searchParams.set('bridge',nonce);
+ const bridge={frame,nonce,requests:new Map()};
+ ttBridge=bridge;
+ bridge.ready=new Promise((resolve,reject)=>{
+  const timeout=setTimeout(()=>{
+   window.removeEventListener('message',receive);
+   frame.remove();
+   ttBridge=null;
+   reject(Error('BRIDGE'));
+  },9500);
+  function receive(e) {
+   if(!/^https:\/\/(?:script\.google\.com|(?:[a-z0-9-]+\.)?googleusercontent\.com)$/.test(e.origin)
+     || !ttFrameMember(e.source,frame) || e.data?.nonce!==nonce)return;
+   if(e.data.type==='tt-ready'&&!bridge.source){
+    clearTimeout(timeout);bridge.source=e.source;bridge.origin=e.origin;resolve(bridge);
+   } else if(e.data.type==='tt-response' && e.source===bridge.source && e.origin===bridge.origin) {
+    bridge.requests.get(e.data.id)?.(e.data.result);
+   }
+  }
+  window.addEventListener('message',receive);
+  frame.src=url.href;
+  document.body.appendChild(frame);
+ });
+ return bridge.ready;
+}
+async function ttFrameRpc(body) {
+ const bridge=await ttBridgeOpen();
+ const id=ttId();
+ return new Promise((resolve,reject)=>{
+  const timer=setTimeout(()=>{bridge.requests.delete(id);reject(Error('BRIDGE_TIMEOUT'));},14500);
+  bridge.requests.set(id,result=>{clearTimeout(timer);bridge.requests.delete(id);resolve(result);});
+  bridge.source.postMessage({type:'tt-request',nonce:bridge.nonce,id,body},bridge.origin);
+ });
+}
+async function ttRpc(request) {
+ const body=JSON.stringify(request);
+ const result=await (ttTransport==='bridge'?ttFrameRpc(body):ttHttp(body).catch(()=>{
+  if(!navigator.onLine)throw Error('OFFLINE');
+  return ttFrameRpc(body).then(value=>{ttTransport='bridge';return value;});
+ }));
+ if(!result||typeof result.ok!=='boolean')throw Error('RESPONSE');
+ if(!result.ok)throw Error(result.error);
+ return result;
+}
+function ttRegistration(profile) {
+ const {registrationId,deviceToken,pending}=profile;
+ return {action:'registerStudent',registrationId,deviceToken,...pending};
+}
+async function ttDrain(key) {
+ let profile=ttRead(key);
+ if(!profile || (!profile.studentId && !profile.pending))return;
+ if(!profile.studentId) {
+  const result=await ttRpc(ttRegistration(profile));
+  if(!/^TT-[A-F0-9]{32}$/.test(result.studentId)||!/^Luna [A-F0-9]{8}$/.test(result.displayName))throw Error('RESPONSE');
+  profile=ttRead(key);
+  profile.studentId=result.studentId;
+  profile.displayName=result.displayName;
+  profile.createdAt=result.createdAt;
+  profile.pending=null;
+  profile.state.name=profile.displayName;
+  if(ttActive===key) state.name=profile.displayName;
+  ttWrite(profile);
+  if(ttActive===key){
+   const label=document.getElementById('tt-player-name');
+   const profileLabel=document.getElementById('tt-profile-display');
+   const id=document.getElementById('tt-student-id');
+   if(label)label.textContent=profile.displayName;
+   if(profileLabel)profileLabel.textContent=profile.displayName;
+   if(id)id.textContent=profile.studentId;
+  }
+ }
+ while(navigator.onLine) {
+  profile=ttRead(key);
+  if(!profile.queue.length)break;
+  const events=profile.queue.slice(0,30);
+  const {studentId,deviceToken}=profile;
+  const result=await ttRpc({action:'recordEvents',studentId,deviceToken,events});
+  if(result.studentId!==studentId||!Array.isArray(result.ack))throw Error('RESPONSE');
+  const ids=new Set(result.ack);
+  if(!events.every(e=>ids.has(e.id)))throw Error('ACK');
+  profile=ttRead(key);
+  profile.queue=profile.queue.filter(e=>!ids.has(e.id));
+  ttWrite(profile);
+  if(events.some(e=>e.type!=='session'))ttFeedTime=0;
+ }
+}
+async function ttFlush(key,force=false) {
+ if(!TT_CONFIG.endpoint||!navigator.onLine||ttSyncing.has(key))return;
+ const profile=ttRead(key);
+ if(!profile||(!profile.studentId&&!profile.pending)||(!profile.pending&&!profile.queue.length)
+   ||(!force&&ttRetry.get(key)?.after>Date.now()))return;
+ ttSyncing.add(key);
+ ttRefreshStatus();
+ const run=async lock=>{
+  if(!lock)return;
+  try {
+   await ttDrain(key);
+   ttRetry.delete(key);
+  } catch(e) {
+   const count=(ttRetry.get(key)?.count||0)+1;
+   ttRetry.set(key,{code:e.message,count,after:Date.now()+Math.min(120000,4000*2**Math.min(count,5))});
+  }
+ };
+ try {
+  if(navigator.locks)await navigator.locks.request('tt-sync:'+key,{ifAvailable:true},run);
+  else await run(true);
+ } finally {
+  ttSyncing.delete(key);
+  ttRefreshStatus();
+ }
+}
+async function ttFlushAll(force=false) {
+ for(const key of ttKeys())await ttFlush(key,force);
+ if(page==='home'||page==='activity')ttLoadFeed();
+}
+function ttSyncStatus() {
+ if(ttStorageWarning)return 'Penyimpanan perangkat gagal. Jangan tutup tab sebelum data terkirim.';
+ if(!TT_CONFIG.endpoint)return 'Mode lokal · penyimpanan di perangkat';
+ const p=ttRead(ttActive);
+ if(!p)return 'Masuk untuk melanjutkan';
+ if(!p.studentId&&!p.pending)return 'Progres tersimpan di browser ini';
+ if(!navigator.onLine)return 'Menunggu koneksi';
+ if(ttSyncing.has(ttActive))return 'Menyinkronkan…';
+ const error=ttRetry.get(ttActive)?.code;
+ if(error==='JOIN_CODE')return 'Kode kelas perlu diperbaiki';
+ if(error)return 'Gagal menyinkronkan · coba lagi';
+ if(!p.studentId)return 'Menunggu Student ID';
+ if(p.queue.length)return 'Menunggu sinkronisasi · '+p.queue.length;
+ return 'Tersinkron';
+}
+function ttRefreshStatus() {
+ const output=document.getElementById('tt-sync');
+ if(output&&output.textContent!==ttSyncStatus())output.textContent=ttSyncStatus();
+ const fix=document.getElementById('tt-fix');
+ if(fix)fix.hidden=ttRetry.get(ttActive)?.code!=='JOIN_CODE';
+}
+async function ttAcquire(key) {
+ if(!navigator.locks)return ()=>{};
+ return new Promise((resolve,reject)=>{
+  navigator.locks.request('tt-profile:'+key,{ifAvailable:true},lock=>{
+   if(!lock){resolve(null);return;}
+   return new Promise(release=>resolve(release));
+  }).catch(reject);
+ });
+}
+async function ttEnter(key) {
+ if(ttActive)return;
+ const release=await ttAcquire(key);
+ if(!release){ttNotice='Profil sedang dipakai di tab lain.';render();return;}
+ if(ttActive){release();return;}
+ ttUnlock=release;
+ ttActive=key;
+ const profile=ttRead(key);
+ state={...ttNewState(),...profile.state,name:profile.displayName};
+ state.completed=tenses.filter(t=>slots.every(k=>state.answers[t.id]?.[k])).map(t=>t.id);
+ page='home';
+ activeTenseId=null;
+ practiceTopic='mixed';
+ ttSession={id:ttId(),started:ttDate(),sampled:performance.now(),lastSent:0,millis:0,visible:!document.hidden};
+ ttLastInput=performance.now();
+ ttSave([ttEvent('session',{metadata:{seconds:0,ended:false,started:ttSession.started}})]);
+ render();
+ window.scrollTo(0,0);
+ ttFlushAll();
+}
+function ttExit() {
+ saveActiveWave();
+ if(page==='arcade')ttSave(ttGameResult(currentRun(),'left'));
+ ttCheckpoint(true);
+ const key=ttActive;
+ ttActive=null;
+ ttSession=null;
+ ttUnlock?.();
+ ttUnlock=null;
+ ttReturnCode='';
+ ttNotice='';
+ ttWelcome='start';
+ activeTenseId=null;
+ state=ttNewState();
+ page='home';
+ practiceRun=null;
+ practiceResult=null;
+ flight=null;
+ tdEngine=null;
+ arcadeShotLock=false;
+ releaseSwimControls();
+ cancelAnimationFrame(pearlFrame);
+ document.querySelectorAll('.toast,.confetti-layer').forEach(e=>e.remove());
+ render();
+ window.scrollTo(0,0);
+ if(key)ttFlush(key,true);
+}
+
+const ttField=(name,label,limit,other='')=>'<label>'+label+'<input name="'+name+'" maxlength="'+limit+'" '+other+'></label>';
+function ttClassFields() {
+ return ttField('fullName','Nama lengkap',100,'required minlength="2" autocomplete="off"')
+ + ttField('schoolName','Asal sekolah',120,'required minlength="2" autocomplete="off"')
+ + ttField('className','Kelas',35,'required autocomplete="off"')
+ + ttField('attendanceNo','Nomor absen (opsional)',4,'inputmode="numeric" pattern="[0-9]{1,4}" autocomplete="off"')
+ + ttField('joinCode','Kode kelas dari guru',64,'required autocomplete="off" autocapitalize="characters"')
+ + '<label class="tt-consent"><input name="consent" type="checkbox"> Tampilkan aktivitas dan persentase Study dengan nama samaran.</label>';
+}
+function ttClassNote() {
+ return TT_CONFIG.pilot?'<p>Untuk uji sinkronisasi, gunakan nama dan sekolah fiktif.</p>':'';
+}
+function ttWelcomeView() {
+ const panel=ttWelcome==='code'
+  ? '<h2>Simpan kode kembali</h2><p>Simpan kode ini untuk membuka profil di browser ini setelah keluar.</p><p><output id="tt-return-code">'+escapeHTML(ttReturnCode)+'</output></p><button class="btn soft" data-action="tt-copy">Salin kode</button> <button class="btn teal" data-action="tt-enter">Saya sudah menyimpan kode</button>'
+  : '<h2>Selamat datang di Tense Town!</h2><p>Belajar 12 tenses dan simpan progresmu di browser ini.</p>'
+  + '<div class="tt-registration"><form id="tt-local"><h3>Mulai tanpa kode kelas</h3>'
+  + ttField('nickname','Nama panggilan (opsional)',24,'autocomplete="off"')
+  + '<button class="btn teal" type="submit">Mulai belajar</button>'
+  + (TT_CONFIG.endpoint?'<p>Jika nanti mendapat kode dari guru, sambungkan progres lewat Profil siswa.</p>':'')+'</form>'
+  + '<form id="tt-resume"><h3>Sudah punya profil?</h3>'+ttField('code','Kode kembali',36,'required type="password" autocomplete="off" autocapitalize="off"')
+  + '<button class="btn purple" type="submit">Masuk lagi</button><p>Gunakan kode kembali dari aplikasi di browser tempat mendaftar.</p></form></div>'
+  + (TT_CONFIG.endpoint?'<details class="tt-class-option"><summary>Daftar dengan kode kelas dari guru</summary>'+ttClassNote()
+  + '<form id="tt-register">'+ttClassFields()+'<button class="btn teal" type="submit">Daftar ke kelas</button></form></details>':'')
+  + '<p class="tt-classic-link"><a href="./klasik/">Buka versi klasik dan progres lama</a></p>';
+ return '<main><section class="tt-welcome"><img alt="Luna" src="'+MASCOT+'"><div>'+panel+'<p role="status" id="tt-welcome-status">'+escapeHTML(ttNotice)+'</p></div></section></main>';
+}
+function ttProfileView() {
+ const p=ttRead(ttActive);
+ const linked=p.studentId||p.pending;
+ const classView=linked
+  ? '<p><b>Student ID:</b> <span id="tt-student-id">'+escapeHTML(p.studentId||'Menunggu registrasi online')+'</span></p>'
+    + '<label class="tt-consent"><input id="tt-consent" type="checkbox" '+(p.consent?'checked':'')+'> Tampilkan aktivitas dan persentase Study dengan nama samaran.</label>'
+    + '<button class="btn soft" data-action="tt-retry">Coba sinkronkan</button>'
+    + '<form id="tt-fix" '+(ttRetry.get(ttActive)?.code==='JOIN_CODE'?'':'hidden')+'>'+ttField('joinCode','Kode kelas yang benar',64,'required autocomplete="off"')+'<button class="btn soft">Simpan kode kelas</button></form>'
+  : TT_CONFIG.endpoint
+    ? '<details class="tt-class-option"><summary>Sambungkan ke kelas</summary>'
+      + '<p>Setelah tersambung, aktivitas belajar yang tersimpan di profil ini ikut dikirim ke rekap guru.</p>'+ttClassNote()
+      + '<form id="tt-connect">'+ttClassFields()+'<button class="btn teal" type="submit">Sambungkan progres</button></form></details>'
+    : '';
+ return '<section class="tt-card"><h2>Profil siswa</h2><p><b>Nama tampilan:</b> <span id="tt-profile-display">'+escapeHTML(p.displayName)+'</span></p>'
+ + '<p>Gunakan kode kembali untuk membuka profil di browser ini. Pilih Ganti Siswa jika perangkatnya dipakai bersama.</p>'
+ + '<p role="status" id="tt-sync">'+escapeHTML(ttSyncStatus())+'</p>'+classView
+ + '<p role="status" id="tt-profile-status"></p>'
+ + '<button class="btn purple" data-action="tt-exit">Ganti Siswa / Keluar</button></section>';
+}
+function ttRelative(value) {
+ const minutes=Math.max(0,Math.floor((Date.now()-Date.parse(value))/60000));
+ if(minutes<1)return 'baru saja';
+ if(minutes<60)return minutes+' menit lalu';
+ if(minutes<1440)return Math.floor(minutes/60)+' jam lalu';
+ return Math.floor(minutes/1440)+' hari lalu';
+}
+function ttFeedBody(full) {
+ if(!TT_CONFIG.endpoint)return '<p>Aktivitas teman tersedia setelah server kelas dipasang.</p>';
+ if(!ttFeed?.length)return '<p>'+(ttFeedFailed?'Aktivitas belum dapat dimuat.':ttFeed?'Belum ada aktivitas yang dibagikan.':'Memuat aktivitas…')+'</p>';
+ return '<ul class="tt-feed">'+ttFeed.slice(0,full?20:4).map(row=>{
+  const raw=row.topic.replace(/^mixed\|/,'');
+  const topic=(games[raw]?.title||tenses.find(t=>t.id===raw)?.name||'Study')+(row.topic.startsWith('mixed|')?' · Campuran 12 tenses':'');
+  return '<li><div><strong>'+escapeHTML(row.displayName)+'</strong><span>'+escapeHTML(row.activity)+' · '+escapeHTML(topic)+'</span></div><span>Study '+row.progressPercent+'%<br>'+ttRelative(row.lastActiveAt)+'</span></li>';
+ }).join('')+'</ul>';
+}
+function ttFeedView(full=false) {
+ return '<section class="tt-card"><div class="section-head"><div><h2>Aktivitas Pemain Terbaru</h2><p>Hingga 20 pemain terakhir aktif, diurutkan menurut waktu aktivitas.</p></div>'
+ + (full?'<button class="btn soft small" data-action="tt-refresh-feed">Muat ulang</button>':'<button class="btn soft small" data-action="nav" data-page="activity">Lihat semua</button>')
+ + '</div><div id="tt-feed" data-full="'+full+'">'+ttFeedBody(full)+'</div></section>';
+}
+async function ttLoadFeed(force=false) {
+ if(!TT_CONFIG.endpoint||!ttActive||(!force&&!document.getElementById('tt-feed'))||!navigator.onLine||ttFeedBusy||(!force&&Date.now()-ttFeedTime<30000))return;
+ ttFeedBusy=true;
+ try {
+  const r=await ttRpc({action:'getRecentPlayers'});
+  if(!Array.isArray(r.players))throw Error('RESPONSE');
+  ttFeed=r.players.slice(0,20).filter(x=>x&&typeof x.displayName==='string'&&typeof x.activity==='string'&&typeof x.topic==='string'&&Number.isInteger(x.progressPercent)&&Number.isFinite(Date.parse(x.lastActiveAt)));
+  ttFeedFailed=false;
+ } catch (_) { ttFeedFailed=true; }
+ finally {
+  ttFeedTime=Date.now();ttFeedBusy=false;
+  const target=document.getElementById('tt-feed');
+  if(target)target.innerHTML=ttFeedBody(target.dataset.full==='true');
+ }
+}
+function ttMessage(message) {
+ ttNotice=message;
+ const status=document.getElementById('tt-welcome-status')||document.getElementById('tt-profile-status');
+ if(status)status.textContent=message;
+}
+function ttFormatCode(code) {return code.match(/.{4}/g).join('-');}
+async function ttSubmit(e) {
+ const form=e.target;
+ if(!['tt-local','tt-register','tt-resume','tt-connect','tt-fix'].includes(form.id))return;
+ e.preventDefault();
+ const button=form.querySelector('button');
+ if(button.disabled)return;
+ button.disabled=true;
+ const values=new FormData(form);
+ try {
+  if(form.id==='tt-fix') {
+   const p=ttRead(ttActive);
+   if(!p?.pending)return;
+   p.pending.joinCode=String(values.get('joinCode')).trim();
+   ttWrite(p);ttFlush(p.key,true);return;
+  }
+  if(form.id==='tt-resume') {
+   const code=String(values.get('code')).replace(/[-\s]/g,'').toLowerCase();
+   if(!TT_TOKEN.test(code)){ttMessage('Periksa kode kembali dan coba lagi.');return;}
+   const hash=await ttHash(code);
+   const key=Array.from(ttKeys()).find(id=>ttRead(id)?.codeHash===hash);
+   if(!key){ttMessage('Kode kembali tidak ditemukan di browser ini.');return;}
+   await ttEnter(key);return;
+  }
+  let pending=null;
+  let displayName='Sahabat Luna';
+  if(form.id==='tt-local'){
+   displayName=String(values.get('nickname')||'').trim()||displayName;
+  } else {
+   if(!TT_CONFIG.endpoint)return;
+   pending={fullName:String(values.get('fullName')||'').trim(),schoolName:String(values.get('schoolName')||'').trim(),
+    className:String(values.get('className')||'').trim(),attendanceNo:String(values.get('attendanceNo')||'').trim(),
+    consent:values.has('consent'),joinCode:String(values.get('joinCode')||'').trim()};
+   if(pending.fullName.length<2||pending.schoolName.length<2||!pending.className||!pending.joinCode
+    ||[pending.fullName,pending.schoolName,pending.className].some(x=>/[\x00-\x1f\x7f<>\u202a-\u202e\u2066-\u2069]/.test(x))){
+    ttMessage('Periksa nama, sekolah, kelas, dan kode dari guru.');return;
+   }
+  }
+  if(form.id==='tt-connect'){
+   const p=ttRead(ttActive);
+   if(!p||p.pending||p.studentId)return;
+   p.pending=pending;
+   p.consent=pending.consent;
+   ttWrite(p);
+   ttNotice='';
+   render();
+   ttFlush(p.key,true);
+   return;
+  }
+  const key=ttId(), code=ttId(), codeHash=await ttHash(code);
+  const p={key,codeHash,registrationId:ttId(),deviceToken:ttId(),studentId:'',displayName,
+   consent:pending?.consent||false,pending,state:ttNewState(),queue:[]};
+  ttWrite(p);
+  ttReturnCode=ttFormatCode(code);
+  ttWelcome='code';
+  ttNotice='';
+  render();
+  app.querySelector('[data-action="tt-enter"]').focus();
+ } catch (_) {
+  ttMessage('Browser belum dapat menyiapkan profil. Gunakan alamat HTTPS atau localhost dengan akses penyimpanan.');
+ } finally {button.disabled=false;}
+}
+function ttHandle(action) {
+ if(action==='tt-enter'){
+  const code=ttReturnCode.replace(/-/g,'');
+  if(!TT_TOKEN.test(code))return;
+  ttHash(code).then(hash=>{
+   const key=Array.from(ttKeys()).find(id=>ttRead(id)?.codeHash===hash);
+   if(key)ttEnter(key).then(()=>{if(ttActive)ttReturnCode='';});
+  });
+ } else if(action==='tt-copy') {
+  navigator.clipboard?.writeText(ttReturnCode).then(()=>ttMessage('Kode tersalin.'),()=>ttMessage('Pilih dan salin kode secara manual.'));
+ } else if(action==='tt-exit')ttExit();
+ else if(action==='tt-retry')ttFlushAll(true);
+ else if(action==='tt-refresh-feed')ttLoadFeed(true);
+}
+function ttInitialize() {
+ app.addEventListener('submit',ttSubmit);
+ app.addEventListener('change',event=>{
+  if(event.target.id!=='tt-consent'||!ttActive)return;
+  const p=ttRead(ttActive);
+  p.consent=event.target.checked;
+  if(!p.studentId&&p.pending)p.pending.consent=p.consent;
+  ttWrite(p);
+  ttSave([ttEvent('consent',{metadata:{enabled:p.consent}})]);
+  document.getElementById('tt-feed')?.replaceChildren();
+  ttFeed=null;ttFeedTime=0;
+  ttFlush(ttActive,true);
+ });
+ for(const name of ['pointerdown','keydown','touchstart','wheel'])window.addEventListener(name,()=>{
+  if(ttSession){ttSampleTime();ttLastInput=performance.now();}
+ },{passive:true});
+ window.addEventListener('online',()=>ttFlushAll(true));
+ window.addEventListener('offline',ttRefreshStatus);
+ window.addEventListener('pagehide',()=>ttCheckpoint(true));
+ window.addEventListener('pageshow',event=>{
+  if(event.persisted&&ttActive)ttExit();
+ });
+ document.addEventListener('visibilitychange',()=>{
+  if(document.hidden)ttCheckpoint();
+  else if(ttSession)ttSampleTime();
+ });
+ setInterval(()=>{if(ttSession&&!document.hidden)ttCheckpoint();},30000);
+ setInterval(()=>{if(TT_CONFIG.endpoint&&navigator.onLine)ttFlushAll();},25000);
+ if(location.protocol==='https:'&&'serviceWorker' in navigator){
+  navigator.serviceWorker.register('./tt-offline-v1-1.js').catch(()=>{});
+ }
+}
+
+let state=ttNewState();
 let page="home",activeTenseId=null;
 const app=document.getElementById("app");
 let audioContext=null;
-function save(){try{localStorage.setItem("tenseTownProgressV1",JSON.stringify(state));}catch(e){}}
+function save(events=[]){ttSave(events);}
 function level(){return Math.floor(state.xp/100)+1;}
 function escapeHTML(s){return String(s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));}
 function normalize(s){return String(s||"").toLowerCase().trim().replace(/[’']/g,"").replace(/[.,!?]/g,"").replace(/\s+/g," ");}
@@ -505,9 +1047,17 @@ function playSfx(kind="tap"){
 }
 function navButton(p,label){return `<button data-action="nav" data-page="${p}" class="${(page===p||(p==="map"&&page==="lesson"))?"active":""}">${label}</button>`;}
 function render(){
-
+ if(!ttActive){
+  document.body.classList.remove('arena-open');
+  endArenaFull();
+  app.innerHTML=ttWelcomeView();
+  paintArt();
+  return;
+ }
  let content="";
- if(page==="home") content=renderHome();
+ if(page==="home") content=renderHome()+ttFeedView();
+ else if(page==="activity") content=ttFeedView(true);
+ else if(page==="profile") content=ttProfileView();
  else if(page==="map") content=renderMap();
  else if(page==="games") content=renderGames();
  else if(page==="lesson") content=renderLesson(activeTenseId);
@@ -519,9 +1069,9 @@ function render(){
  const playing=page==='arcade'&&['plane','bubble','tower','fish'].includes(currentRun()?.mode);
  document.body.classList.toggle('arena-open',playing);
  if(!playing)endArenaFull();
- app.innerHTML=renderHeader()+`<main>${content}</main><div class="footer-note">🌈 Belajar sedikit demi sedikit, lalu rayakan setiap kemajuan! • Progres tersimpan di browser perangkat ini.</div>`;
+ app.innerHTML=renderHeader()+`<main>${content}</main><div class="footer-note">🌈 Belajar sedikit demi sedikit, lalu rayakan setiap kemajuan! • Progres tersimpan di profil perangkat ini.</div>`;
  paintArt();
-
+ if(page==="home"||page==="activity")ttLoadFeed();
 }
 function renderMap(){
  const groups=[["Present","☀️","Waktu Sekarang"],["Past","🕰️","Waktu Lampau"],["Future","🚀","Waktu Mendatang"]];
@@ -991,11 +1541,12 @@ function contactLane(x){
 }
 function resolveFlightImpact(f){
  const r=f.run;if(currentRun()!==r||flight!==f)return;
+ const tracking=f.struck>=0?ttGameAttempt(r,f.struck,f.hit):[];
  if(f.hit){
   r.score++;r.round++;if(!practiceRun){state.xp+=5;state.coins+=3;}
-  if(r.round===r.questions.length){flight=null;finishArcade();return;}
+  if(r.round===r.questions.length){flight=null;finishArcade(tracking);return;}
  }else if(f.struck>=0){r.wrongShots++;r.hearts=r.hearts===1?3:r.hearts-1;}
- if(!practiceRun)save();
+ if(!practiceRun||tracking.length)save(tracking);
  if(!f.hit){f.phase='live';f.z=spawnDepth;f.effect=0;f.notice='';f.struck=-1;}
  render();
 }
@@ -1065,8 +1616,8 @@ const games={fish:{title:'Fish Frenzy',description:'Hindari barakuda dan makan j
 const iconPaths={home:'M3 11l9-7 9 7 M5 10v10h5v-6h4v6h5V10',map:'M3 5l6-2 6 3 6-2v15l-6 2-6-3-6 2z M9 3v15m6-12v15',badge:'M8 14l-2 7 6-3 6 3-2-7 M18 9a6 6 0 1 1-12 0 6 6 0 1 1 12 0',gift:'M3 9h18v4H3z M5 13v8h14v-8 M12 9v12 M12 9C3 10 5 1 9 4l3 5c7 1 9-7 4-5z',book:'M12 6Q7 3 2 5v14q5-2 10 1 5-3 10-1V5q-5-2-10 1v14',plane:'M3 13l7-3 5-7 2 1-2 7 6 3-1 2-7-1-3 5-2-1 1-5-6 1z',game:'M8 8h8q4 0 5 6l.5 3q0 4-4 1l-3-2h-5l-3 2q-4 3-4-1l.5-3q1-6 5-6z M6 12h4m-2-2v4m7-2h.1m3 2h.1',arrow:'M5 12h14m-6-6 6 6-6 6',star:'M12 2l3 6 7 1-5 5 1 7-6-3-6 3 1-7-5-5 7-1z',coin:'M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0 M12 7l3 5-3 5-3-5z',volume:'M3 9h4l5-4v14l-5-4H3z M16 8q4 4 0 8m2-11q7 7 0 14',mute:'M3 9h4l5-4v14l-5-4H3z M16 9l6 6m0-6-6 6',flag:'M5 21V4q4-3 8 0t7 0v10q-4 3-8 0t-7 0',bolt:'M13 2L4 14h7l-1 8 10-14h-7z',target:'M21 12a9 9 0 1 1-9-9 M17 12a5 5 0 1 1-5-5 M12 12l8-8m0 4V4h-4',clock:'M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0 M12 7v5l4 2'};
 function ic(k){return '<svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="'+iconPaths[k]+'"/></svg>';}
 function renderHeader(){
- const nav=[["home","home","Beranda"],["map","book","Study"],["games","game","Mini Game"],["badges","badge","Badge"],["shop","gift","Hadiah"],["verbs","book","Kata kerja"]];
- return '<header class="topbar"><div class="brand"><span class="brand-mark">'+ic('plane')+'</span><h1>Tense Town</h1></div><div class="playerbar"><label class="namebox"><img src="'+MASCOT+'" alt="Luna"><input id="name-input" aria-label="Nama pemain" maxlength="18" value="'+escapeHTML(state.name)+'"></label><span class="level-pill" title="'+state.xp%100+'/100 XP">'+ic('star')+' Lv. '+level()+'</span><span class="coin-pill" aria-label="'+state.coins+' koin">'+ic('coin')+' '+state.coins+'</span><button class="sound-toggle" data-action="toggle-sound" aria-label="Efek suara" aria-pressed="'+state.soundOn+'">'+ic(state.soundOn?'volume':'mute')+'</button></div></header><nav class="nav">'+nav.map(([p,k,l])=>navButton(p,ic(k)+l)).join('')+'</nav>';
+ const nav=[["home","home","Beranda"],["map","book","Study"],["games","game","Mini Game"],["badges","badge","Badge"],["shop","gift","Hadiah"],["verbs","book","Kata kerja"],["activity","home","Aktivitas Teman"]];
+ return '<header class="topbar"><div class="brand"><span class="brand-mark">'+ic('plane')+'</span><h1>Tense Town</h1></div><div class="playerbar"><button class="btn soft small tt-profile-button" data-action="nav" data-page="profile" aria-label="Profil siswa"><img class="tt-profile-mascot" src="'+MASCOT+'" alt=""><span id="tt-player-name">'+escapeHTML(state.name)+'</span></button><button class="btn soft small tt-switch-button" data-action="tt-exit">Ganti Siswa</button><span class="level-pill" title="'+state.xp%100+'/100 XP">'+ic('star')+' Lv. '+level()+'</span><span class="coin-pill" aria-label="'+state.coins+' koin">'+ic('coin')+' '+state.coins+'</span><button class="sound-toggle" data-action="toggle-sound" aria-label="Efek suara" aria-pressed="'+state.soundOn+'">'+ic(state.soundOn?'volume':'mute')+'</button>'+(page==='profile'?'':'<span class="tt-sync-chip" id="tt-sync" role="status">'+escapeHTML(ttSyncStatus())+'</span>')+'</div></header><nav class="nav">'+nav.map(([p,k,l])=>navButton(p,ic(k)+l)).join('')+'</nav>';
 }
 const defenses=[
  {name:'Menara Embun',color:'#54d6d1',hint:'Tembakan cepat ke satu kuman.',range:163,power:3,delay:.50},
@@ -1191,8 +1742,9 @@ function finishBattle(e,outcome){
  d.killed+=e.kills;
  if(outcome==='won'){d.protected++;d.hp=Math.min(6,e.hp+1);d.feedback='Gelombang teratasi. Perisai pulih satu tingkat.';}
  else{d.hp=6;d.feedback='Perisai jebol. Tim Luna memulihkannya untuk gelombang berikutnya.';}
- if(r.round===r.questions.length){finishArcade();return;}
- playSfx(outcome==='won'?'hit':'wrong');d.phase=r.round%20===0?'level':'quiz';save();render();
+ const tracking=ttGameEvent(r,'game_wave',{wave:Math.ceil(r.round/5),protected:outcome==='won',killed:e.kills});
+ if(r.round===r.questions.length){finishArcade(tracking);return;}
+ playSfx(outcome==='won'?'hit':'wrong');d.phase=r.round%20===0?'level':'quiz';save(tracking);render();
 }
 
 function saveActiveWave(){
@@ -1222,10 +1774,12 @@ function mountDefense(){
 function defenseAction(action,i){
  const r=currentRun();if(page!=='arcade'||r?.mode!=='tower')return;
  const d=initDefense(r);
+ let tracking=[];
  if(action==='td-pause'&&d.phase==='wave'&&tdEngine){tdEngine.paused=!tdEngine.paused;render();return;}
  if(action==='td-answer'&&d.phase==='quiz'){
   const q=r.questions[r.round];if(!Number.isInteger(i)||q.options[i]===undefined)return;
   const correct=q.options[i]===q.answer,previous=d.points;
+  tracking=ttGameAttempt(r,i,correct);
   d.points=Math.max(0,d.points+(correct?3:-2));
   if(correct)r.score++;else r.wrongShots++;
   d.feedback=correct?'Benar! '+q.answer+' · +3 poin.':'Jawaban tepat: '+q.answer+'. Saldo '+previous+' → '+d.points+' poin.';
@@ -1244,7 +1798,7 @@ function defenseAction(action,i){
  }else if(action==='td-level'&&d.phase==='level'){
   d.level++;d.phase='quiz';d.towers=freshSquad();d.site=1;d.hp=6;d.feedback='';
  }else return;
- save();render();
+ save(tracking);render();
 }
 
 let practiceTopic='mixed';
@@ -1382,6 +1936,7 @@ function eatFish(r,i){
  const f=r.fish,q=r.questions[r.round];if(f.reply!=null||!r.hearts)return;
  f.reply=i;f.correct=q.options[i]===q.answer;
  if(f.correct)r.score++;else r.wrongShots++;
+ save(ttGameAttempt(r,i,f.correct));
  playSfx(f.correct?'hit':'wrong');releaseSwimControls();render();
 }
 function bindSwimPad(){
@@ -1511,7 +2066,7 @@ document.addEventListener('visibilitychange',()=>{if(document.hidden)restSwimmer
 function renderChooser(t,r){return '<div class="choose"><div class="lesson-count">'+ic('flag')+' MISI AKHIR MODUL</div><h2>Pilih permainanmu!</h2><p>Selesaikan '+(r.questions.length-r.round)+' ronde <b>'+t.name+'</b> untuk meraih bonus modul.</p>'+gameCards('choose-game')+'</div>'}
 let practiceRun=null;
 function currentRun(){return practiceRun||state.arcadeRun;}
-function newRun(id,mode,mixed=false){const t=tenses.find(x=>x.id===id);return {id,mode,mixed,round:0,score:0,hearts:3,wrongShots:0,selected:0,questions:makeArcadeQuestions(t,mode==='tower'||mixed,mode==='tower'?questionBank.length:mode==='fish'?10:5)};}
+function newRun(id,mode,mixed=false){const t=tenses.find(x=>x.id===id);return {id,mode,mixed,trackingId:ttId(),round:0,score:0,hearts:3,wrongShots:0,selected:0,questions:makeArcadeQuestions(t,mode==='tower'||mixed,mode==='tower'?questionBank.length:mode==='fish'?10:5)};}
 function startArcade(id){
  if(!tenses.some(t=>t.id===id))return;
  activeTenseId=id;state.arcadePending=id;practiceRun=null;
@@ -1676,17 +2231,20 @@ function shootArcade(){
  setTimeout(()=>{if(!field.isConnected)return;ball.remove();target.style.animationPlayState='';target.classList.add(hit?'burst':'miss');if(hit)popPearl(field,target,i);playSfx(hit?'pop':'wrong');},300);
  setTimeout(()=>{
   arcadeShotLock=false;if(currentRun()!==r||page!=='arcade')return;
-  if(hit){r.score++;r.round++;r.selected=0;if(!practiceRun){state.xp+=5;state.coins+=3;}if(r.round===r.questions.length){finishArcade();return;}}
+  const tracking=ttGameAttempt(r,i,hit);
+  if(hit){r.score++;r.round++;r.selected=0;if(!practiceRun){state.xp+=5;state.coins+=3;}if(r.round===r.questions.length){finishArcade(tracking);return;}}
   else{r.wrongShots++;r.hearts--;}
   const refill=r.hearts===0;if(refill)r.hearts=3;
-  if(!practiceRun)save();render();toast(hit?(practiceRun?'Gelembung tepat!':'Tepat! +5 XP dan +3 koin.'):refill?'Energi terisi kembali. Coba lagi!':'Belum tepat. Periksa bentuk kata kerjanya.');
+  save(tracking);render();toast(hit?(practiceRun?'Gelembung tepat!':'Tepat! +5 XP dan +3 koin.'):refill?'Energi terisi kembali. Coba lagi!':'Belum tepat. Periksa bentuk kata kerjanya.');
  },hit?980:680);
 }
 
-function finishArcade(){
+function finishArcade(tracking=[]){
  const r=currentRun(),result={id:r.id,mode:r.mode,mixed:r.mixed,total:r.questions.length,protected:r.defense?.protected,killed:r.defense?.killed,score:r.score,wrongShots:r.wrongShots};
- if(practiceRun){if(r.mode==='tower'){state.towerCampaign=null;save();}practiceResult=result;practiceRun=null;}
- else{if(!state.arcadeCleared.includes(r.id)){state.arcadeCleared.push(r.id);state.xp+=20;state.coins+=20;}state.arcadeLastResult=result;state.arcadePending=null;state.arcadeRun=null;save();}
+ tracking.push(...ttGameResult(r,'completed'));
+ if(practiceRun){if(r.mode==='tower')state.towerCampaign=null;practiceResult=result;practiceRun=null;}
+ else{if(!state.arcadeCleared.includes(r.id)){state.arcadeCleared.push(r.id);state.xp+=20;state.coins+=20;}state.arcadeLastResult=result;state.arcadePending=null;state.arcadeRun=null;}
+ save(tracking);
  page='arcadeWin';render();confetti();playSfx('level');window.scrollTo(0,0);
 }
 function renderBadges(){
@@ -1752,7 +2310,7 @@ function taskCorrect(task,message){
  const newMilestones=checkMilestones();
  const newBadges=checkBadges();
 
- save();render();
+ save(ttLesson(task,true,completedNow?40:10));render();
  if(completedNow){
   playSfx("complete");confetti();
   toast("🎉 Modul selesai! +30 XP dan +25 koin. "+(newMilestones.length?"Milestone terbuka! ":"")+(newBadges.length?"Badge baru: "+newBadges.join(", "):""));
@@ -1767,11 +2325,12 @@ function taskWrong(task,hint){
  if(!t)return;
  if(!state.feedback[t.id])state.feedback[t.id]={};
  state.feedback[t.id][task]=hint;
- save();playSfx("wrong");render();toast("Belum tepat. Baca petunjuk Luna, lalu coba lagi ya! 💛");
+ save(ttLesson(task,false));playSfx("wrong");render();toast("Belum tepat. Baca petunjuk Luna, lalu coba lagi ya! 💛");
 }
 function handleAction(btn){
  const action=btn.dataset.action;
- if(arcadeShotLock)return;
+ if(action.startsWith('tt-')){ttHandle(action);return;}
+ if(!ttActive||arcadeShotLock)return;
  if(action==='arena-full'){toggleArenaFull();return;}
  if(action.startsWith('fish-')){fishCommand(action,Number(btn.dataset.index));return;}
  if(action==='bonus-game'){practiceResult=null;startArcade(btn.dataset.id);page='arcade';render();return;}
@@ -1792,8 +2351,8 @@ function handleAction(btn){
   r.mode=btn.dataset.mode;save();render();window.scrollTo(0,0);playSfx("tap");return;
  }
  if(action==="bubble-shot"){selectArcade(Number(btn.dataset.index));shootArcade();return;}
- if(action==="leave-practice"){saveActiveWave();practiceRun=null;practiceResult=null;page="games";render();window.scrollTo(0,0);return;}
- if(action==="nav"){practiceRun=null;practiceResult=null;}
+ if(action==="leave-practice"){saveActiveWave();if(page==='arcade')save(ttGameResult(currentRun(),'left'));practiceRun=null;practiceResult=null;page="games";render();window.scrollTo(0,0);return;}
+ if(action==="nav"){if(page==='arcade'){saveActiveWave();save(ttGameResult(currentRun(),'left'));}practiceRun=null;practiceResult=null;}
  if(action==="toggle-sound"){
   state.soundOn=!state.soundOn;save();render();if(state.soundOn)playSfx("correct");else toast("Efek suara dimatikan.");return;
  }
@@ -1840,9 +2399,7 @@ function handleAction(btn){
   state.coins-=item.price;state.purchases.push(item.id);save();render();playSfx("coin");confetti();toast("🎁 Hadiah berhasil ditukar!");return;
  }
  if(action==="reset"){
-  if(confirm("Yakin ingin menghapus semua progres belajar di perangkat ini?")){
-   localStorage.removeItem("tenseTownProgressV1");state=loadState();page="home";activeTenseId=null;render();toast("Progres sudah direset.");
-  }
+  toast("Reset tersedia pada versi lama. Hubungi guru untuk menghapus catatan profil.");
  }
 }
 app.addEventListener("click",e=>{
@@ -1879,9 +2436,6 @@ app.addEventListener("change",e=>{
  if(e.target.matches('[data-flight-zone]')&&flight?.phase==='ready'&&practiceRun){
   const index=Number(e.target.value);if(airRoutes[index]){practiceRun.firstZone=index;flight=null;render();}return;
  }
- if(e.target.id==="name-input"){
-  state.name=e.target.value.trim()||"Sahabat";save();render();
- }
 });
 function toast(message){
  const old=document.querySelector(".toast");if(old)old.remove();
@@ -1899,10 +2453,7 @@ function confetti(){
  }
  setTimeout(()=>layer.remove(),3800);
 }
-// Keep completed rounds when an older module mission moves to the optional game menu.
-if(state.arcadeRun?.mode==='tower'){
- state.arcadeRun.mode='choose';delete state.arcadeRun.defense;save();
-}
+ttInitialize();
 render();
 </script>
 </body>
