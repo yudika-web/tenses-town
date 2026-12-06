@@ -250,6 +250,8 @@ body.arena-open{background:#102f3a}.arena-open .shell{max-width:none;padding:0;m
 .tt-class-option form{display:grid;gap:9px;max-width:480px;margin-top:14px}
 .tt-class-option form .btn{justify-self:start}
 .tt-classic-link a{color:#493785;font-size:14px}
+.tt-manual-class{display:grid;gap:9px}
+.tt-class-option [hidden],.tt-card [hidden]{display:none}
 </style>
 </head>
 <body>
@@ -497,8 +499,9 @@ const DEFAULT_STATE = {name:"Sahabat",xp:0,coins:0,completed:[],badges:[],milest
 // Tense Town student progress v1. Configure only the public Apps Script deployment URL.
 const TT_CONFIG = {
  endpoint: 'https://script.google.com/macros/s/AKfycbzW8hnxb8kKSlMvKwn5P-CEH3FYRQeG-ezCx-r2BM3_3curPjP-y_-Tq16DDqEblSWESg/exec', // Example: https://script.google.com/macros/s/DEPLOYMENT_ID/exec
+ teacherUrl: 'https://script.google.com/macros/s/AKfycbxuLJEvvSZV9xTIRuyX2na0J-7-Bni4uYiBz2EGpSITbLW8RhAkEZpqhO0b7KXFxoqq/exec',
  pilot: true,
- version: '1.1.0'
+ version: '1.2.0'
 };
 const TT_PREFIX = 'tenseTownProgressV1:';
 const TT_TOKEN = /^[a-f0-9]{32}$/;
@@ -689,6 +692,8 @@ async function ttDrain(key) {
   profile.studentId=result.studentId;
   profile.displayName=result.displayName;
   profile.createdAt=result.createdAt;
+  profile.managedClass=result.managedClass===true;
+  if(profile.managedClass)profile.consent=false;
   profile.pending=null;
   profile.state.name=profile.displayName;
   if(ttActive===key) state.name=profile.displayName;
@@ -825,13 +830,30 @@ function ttExit() {
 }
 
 const ttField=(name,label,limit,other='')=>'<label>'+label+'<input name="'+name+'" maxlength="'+limit+'" '+other+'></label>';
+function ttManagedJoin(code) { return /^KLS-[A-F0-9]{20}$/i.test(code.trim()); }
+function ttManualClassFields(pending={}) {
+ return '<div class="tt-manual-class">'
+  + ttField('schoolName','Asal sekolah',120,'required minlength="2" autocomplete="off" value="'+escapeHTML(pending.schoolName||'')+'"')
+  + ttField('className','Kelas',35,'required autocomplete="off" value="'+escapeHTML(pending.className||'')+'"')
+  + '</div><p class="tt-auto-class" hidden>Sekolah dan kelas diisi otomatis dari kode guru.</p>';
+}
+function ttUpdateClassFields(form) {
+ const code=form.elements.namedItem('joinCode')?.value||'';
+ const managed=ttManagedJoin(code);
+ const fields=form.querySelector('.tt-manual-class');
+ if(!fields)return;
+ fields.hidden=managed;
+ fields.querySelectorAll('input').forEach(input=>{input.disabled=managed;});
+ form.querySelector('.tt-auto-class').hidden=!managed;
+ const consent=form.querySelector('.tt-class-consent');
+ if(consent){consent.hidden=managed;consent.querySelector('input').disabled=managed;}
+}
 function ttClassFields() {
- return ttField('fullName','Nama lengkap',100,'required minlength="2" autocomplete="off"')
- + ttField('schoolName','Asal sekolah',120,'required minlength="2" autocomplete="off"')
- + ttField('className','Kelas',35,'required autocomplete="off"')
+ return ttField('joinCode','Kode kelas dari guru',64,'required autocomplete="off" autocapitalize="characters"')
+ + ttField('fullName','Nama lengkap',100,'required minlength="2" autocomplete="off"')
+ + ttManualClassFields()
  + ttField('attendanceNo','Nomor absen (opsional)',4,'inputmode="numeric" pattern="[0-9]{1,4}" autocomplete="off"')
- + ttField('joinCode','Kode kelas dari guru',64,'required autocomplete="off" autocapitalize="characters"')
- + '<label class="tt-consent"><input name="consent" type="checkbox"> Tampilkan aktivitas dan persentase Study dengan nama samaran.</label>';
+ + '<label class="tt-consent tt-class-consent"><input name="consent" type="checkbox"> Tampilkan aktivitas dan persentase Study dengan nama samaran.</label>';
 }
 function ttClassNote() {
  return TT_CONFIG.pilot?'<p>Untuk uji sinkronisasi, gunakan nama dan sekolah fiktif.</p>':'';
@@ -848,17 +870,20 @@ function ttWelcomeView() {
   + '<button class="btn purple" type="submit">Masuk lagi</button><p>Gunakan kode kembali dari aplikasi di browser tempat mendaftar.</p></form></div>'
   + (TT_CONFIG.endpoint?'<details class="tt-class-option"><summary>Daftar dengan kode kelas dari guru</summary>'+ttClassNote()
   + '<form id="tt-register">'+ttClassFields()+'<button class="btn teal" type="submit">Daftar ke kelas</button></form></details>':'')
-  + '<p class="tt-classic-link"><a href="./klasik/">Buka versi klasik dan progres lama</a></p>';
+  + '<p class="tt-classic-link"><a href="./klasik/">Buka versi klasik dan progres lama</a>'
+  + (TT_CONFIG.teacherUrl?' · <a href="'+escapeHTML(TT_CONFIG.teacherUrl)+'">Dashboard Guru</a>':'')+'</p>';
  return '<main><section class="tt-welcome"><img alt="Luna" src="'+MASCOT+'"><div>'+panel+'<p role="status" id="tt-welcome-status">'+escapeHTML(ttNotice)+'</p></div></section></main>';
 }
 function ttProfileView() {
  const p=ttRead(ttActive);
  const linked=p.studentId||p.pending;
+ const managed=p.managedClass||ttManagedJoin(p.pending?.joinCode||'');
  const classView=linked
   ? '<p><b>Student ID:</b> <span id="tt-student-id">'+escapeHTML(p.studentId||'Menunggu registrasi online')+'</span></p>'
-    + '<label class="tt-consent"><input id="tt-consent" type="checkbox" '+(p.consent?'checked':'')+'> Tampilkan aktivitas dan persentase Study dengan nama samaran.</label>'
+    + (managed?'':'<label class="tt-consent"><input id="tt-consent" type="checkbox" '+(p.consent?'checked':'')+'> Tampilkan aktivitas dan persentase Study dengan nama samaran.</label>')
     + '<button class="btn soft" data-action="tt-retry">Coba sinkronkan</button>'
-    + '<form id="tt-fix" '+(ttRetry.get(ttActive)?.code==='JOIN_CODE'?'':'hidden')+'>'+ttField('joinCode','Kode kelas yang benar',64,'required autocomplete="off"')+'<button class="btn soft">Simpan kode kelas</button></form>'
+    + '<form id="tt-fix" '+(ttRetry.get(ttActive)?.code==='JOIN_CODE'?'':'hidden')+'>'+ttField('joinCode','Kode kelas yang benar',64,'required autocomplete="off"')
+    + ttManualClassFields(p.pending||{})+'<button class="btn soft">Simpan kode kelas</button></form>'
   : TT_CONFIG.endpoint
     ? '<details class="tt-class-option"><summary>Sambungkan ke kelas</summary>'
       + '<p>Setelah tersambung, aktivitas belajar yang tersimpan di profil ini ikut dikirim ke rekap guru.</p>'+ttClassNote()
@@ -878,6 +903,7 @@ function ttRelative(value) {
  return Math.floor(minutes/1440)+' hari lalu';
 }
 function ttFeedBody(full) {
+ if(ttRead(ttActive)?.managedClass)return '<p>Aktivitas profil kelas ini dapat dilihat oleh guru yang berwenang melalui Dashboard Guru.</p>';
  if(!TT_CONFIG.endpoint)return '<p>Aktivitas teman tersedia setelah server kelas dipasang.</p>';
  if(!ttFeed?.length)return '<p>'+(ttFeedFailed?'Aktivitas belum dapat dimuat.':ttFeed?'Belum ada aktivitas yang dibagikan.':'Memuat aktivitas…')+'</p>';
  return '<ul class="tt-feed">'+ttFeed.slice(0,full?20:4).map(row=>{
@@ -892,7 +918,7 @@ function ttFeedView(full=false) {
  + '</div><div id="tt-feed" data-full="'+full+'">'+ttFeedBody(full)+'</div></section>';
 }
 async function ttLoadFeed(force=false) {
- if(!TT_CONFIG.endpoint||!ttActive||(!force&&!document.getElementById('tt-feed'))||!navigator.onLine||ttFeedBusy||(!force&&Date.now()-ttFeedTime<30000))return;
+ if(!TT_CONFIG.endpoint||!ttActive||ttRead(ttActive)?.managedClass||(!force&&!document.getElementById('tt-feed'))||!navigator.onLine||ttFeedBusy||(!force&&Date.now()-ttFeedTime<30000))return;
  ttFeedBusy=true;
  try {
   const r=await ttRpc({action:'getRecentPlayers'});
@@ -924,7 +950,15 @@ async function ttSubmit(e) {
   if(form.id==='tt-fix') {
    const p=ttRead(ttActive);
    if(!p?.pending)return;
-   p.pending.joinCode=String(values.get('joinCode')).trim();
+   const code=String(values.get('joinCode')||'').trim();
+   const managed=ttManagedJoin(code);
+   const school=String(values.get('schoolName')||p.pending.schoolName||'').trim();
+   const className=String(values.get('className')||p.pending.className||'').trim();
+   if(!code||(!managed&&(school.length<2||!className))){
+    ttMessage('Isi kode, sekolah, dan kelas sesuai jenis kode.');return;
+   }
+   Object.assign(p.pending,{joinCode:code,schoolName:school,className,consent:managed?false:p.pending.consent});
+   if(managed)p.consent=false;
    ttWrite(p);ttFlush(p.key,true);return;
   }
   if(form.id==='tt-resume') {
@@ -944,7 +978,9 @@ async function ttSubmit(e) {
    pending={fullName:String(values.get('fullName')||'').trim(),schoolName:String(values.get('schoolName')||'').trim(),
     className:String(values.get('className')||'').trim(),attendanceNo:String(values.get('attendanceNo')||'').trim(),
     consent:values.has('consent'),joinCode:String(values.get('joinCode')||'').trim()};
-   if(pending.fullName.length<2||pending.schoolName.length<2||!pending.className||!pending.joinCode
+   const managed=ttManagedJoin(pending.joinCode);
+   if(managed)pending.consent=false;
+   if(pending.fullName.length<2||(!managed&&(pending.schoolName.length<2||!pending.className))||!pending.joinCode
     ||[pending.fullName,pending.schoolName,pending.className].some(x=>/[\x00-\x1f\x7f<>\u202a-\u202e\u2066-\u2069]/.test(x))){
     ttMessage('Periksa nama, sekolah, kelas, dan kode dari guru.');return;
    }
@@ -989,6 +1025,9 @@ function ttHandle(action) {
 }
 function ttInitialize() {
  app.addEventListener('submit',ttSubmit);
+ app.addEventListener('input',event=>{
+  if(event.target.name==='joinCode'&&event.target.form)ttUpdateClassFields(event.target.form);
+ });
  app.addEventListener('change',event=>{
   if(event.target.id!=='tt-consent'||!ttActive)return;
   const p=ttRead(ttActive);
